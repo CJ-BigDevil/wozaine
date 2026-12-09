@@ -43,7 +43,9 @@ FAMILY_DENY = {
 }
 
 CSP = (
-    "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+    # media-src 必须放行 data:——聊天语音是 base64 的 data:audio/mpeg，
+    # 只写 'self' blob: 会让浏览器静默拒绝播放（play() 被拒，听起来就是「没声音」）
+    "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: data:; "
     "style-src 'self'; script-src 'self'; "
     "connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 )

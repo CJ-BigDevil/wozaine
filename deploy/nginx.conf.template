@@ -11,7 +11,9 @@ server {
     add_header X-Frame-Options "DENY" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "same-origin" always;
-    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+    # media-src 里的 data: 不能省：聊天语音是 base64 的 data:audio/mpeg 内联播放，
+    # 少了它浏览器会静默拒绝，表现就是「点了没声音、重听也没声音」
+    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
     add_header Permissions-Policy "camera=(), microphone=(self), geolocation=(), payment=(), usb=(), display-capture=()" always;
 
     # ---- 设备侧（不需要网页登录；各接口自己用 token 保护）----
