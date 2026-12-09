@@ -879,7 +879,12 @@ new MutationObserver(() => { chatLog.scrollTop = chatLog.scrollHeight; }).observ
 $('testPanel').addEventListener('toggle', () => { if ($('testPanel').open) setTimeout(() => { chatLog.scrollTop = chatLog.scrollHeight; }, 50); });
 function syncChatButtons() { const has = chatText.value.trim().length > 0; chatSend.hidden = !has; chatMic.hidden = has; }
 chatText.addEventListener('input', syncChatButtons);
-function playSequence(list) { let i = 0; (function next() { if (i >= list.length) return; const a = new Audio(list[i++]); a.onended = next; a.play(); })(); }
+// 浏览器的自动播放限制：Audio 必须在用户手势里先「解锁」一次，
+// 否则点击后隔一两秒再 play() 会被拦，而且被拦是静默的（听起来就像「没有声音功能」）。
+// 做法：在点击的同步上下文里播一段 0 秒静音 WAV，之后同一个页面里的播放就被放行。
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA=';
+function unlockAudio() { try { const a = new Audio(SILENT_WAV); a.volume = 0; a.play().catch(() => {}); } catch (e) {} }
+function playSequence(list) { let i = 0; (function next() { if (i >= list.length) return; const a = new Audio(list[i++]); a.onended = next; a.play().catch(() => next()); })(); }
 function attachReplay(bubble, audios) {
   if (!audios.length) return; let btn = bubble.querySelector('.replay');
   if (!btn) { btn = document.createElement('button'); btn.type = 'button'; btn.className = 'replay'; btn.textContent = '重听'; bubble.appendChild(btn); }
@@ -887,9 +892,10 @@ function attachReplay(bubble, audios) {
 }
 async function sendText(text) {
   if (!text) return;
+  unlockAudio();
   addBubble(text, 'me'); chatText.value = ''; syncChatButtons(); chatSend.disabled = true; chatStatus.textContent = '想一下';
-  const aiBubble = addBubble('', 'ai'); const audioQueue = [], turnAudios = []; let playing = false;
-  function playNext() { if (playing || !audioQueue.length) return; playing = true; const a = new Audio(audioQueue.shift()); a.onended = () => { playing = false; playNext(); }; a.play().catch(() => { playing = false; playNext(); }); }
+  const aiBubble = addBubble('', 'ai'); const audioQueue = [], turnAudios = []; let playing = false, blocked = false;
+  function playNext() { if (playing || !audioQueue.length) return; playing = true; const a = new Audio(audioQueue.shift()); a.onended = () => { playing = false; playNext(); }; a.play().catch(() => { playing = false; if (!blocked) { blocked = true; chatStatus.textContent = '自动播放被浏览器拦住了，点这句话下面的「重听」'; } playNext(); }); }
   try {
     const resp = await fetch('/api/chat_stream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
     if (!resp.ok || !resp.body) throw new Error('出错了');
@@ -925,7 +931,7 @@ async function startRecording() {
 }
 function stopRecording() { if (mediaRecorder && recording) { mediaRecorder.stop(); recording = false; chatMic.textContent = '按住说话'; } }
 if (navigator.mediaDevices && window.MediaRecorder) {
-  chatMic.addEventListener('pointerdown', (e) => { e.preventDefault(); startRecording(); });
+  chatMic.addEventListener('pointerdown', (e) => { e.preventDefault(); unlockAudio(); startRecording(); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => chatMic.addEventListener(ev, stopRecording));
 } else { chatMic.disabled = true; }
 
