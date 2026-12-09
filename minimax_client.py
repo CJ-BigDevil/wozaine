@@ -17,7 +17,7 @@ API_URL = os.environ.get("MINIMAX_API_URL", "https://api.minimax.chat/v1/t2a_v2"
 API_KEY = os.environ.get("MINIMAX_API_KEY", "")
 GROUP_ID = os.environ.get("MINIMAX_GROUP_ID", "")
 VOICE_ID = os.environ.get("MINIMAX_VOICE_ID", "male-qn-qingse")  # 占位系统音色
-MODEL = os.environ.get("MINIMAX_TTS_MODEL", "speech-2.6-hd")
+MODEL = os.environ.get("MINIMAX_TTS_MODEL", "speech-2.8-hd")
 # 语气参数：想要更有精神可以设 MINIMAX_TTS_EMOTION=happy
 TTS_EMOTION = os.environ.get("MINIMAX_TTS_EMOTION", "")   # happy/neutral/sad/... 或空字符串=不带
 TTS_SPEED = float(os.environ.get("MINIMAX_TTS_SPEED", "1.0"))

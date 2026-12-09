@@ -852,7 +852,14 @@ async function loadConfig() {
     let ctl;
     const opts = (list) => '<option value="">不修改（当前：' + esc(f.preview || '') + '）</option>' + list.map((v) => '<option value="' + esc(v) + '">' + esc(v) + '</option>').join('');
     if (f.key === 'MINIMAX_VOICE_ID') { ctl = document.createElement('select'); ctl.innerHTML = opts(cfg.known_voices); }
-    else if (f.key === 'MINIMAX_TTS_MODEL') { ctl = document.createElement('select'); ctl.innerHTML = opts(['speech-2.6-hd', 'speech-2.6-turbo']); }
+    else if (f.key === 'MINIMAX_TTS_MODEL') {
+      // 官方在售档位：2.8 系列（hd 3.5 元/万字符、turbo 2.0 元/万字符），2.6/02 系列为历史模型。
+      // 当前 .env 里的值如果不在候选里（以后出了新模型），把它插到最前面，免得选了就降级。
+      const known = ['speech-2.8-hd', 'speech-2.8-turbo', 'speech-2.6-hd', 'speech-2.6-turbo', 'speech-02-hd', 'speech-02-turbo'];
+      const cur = (f.preview || '').trim();
+      ctl = document.createElement('select');
+      ctl.innerHTML = opts(cur && !known.includes(cur) ? [cur].concat(known) : known);
+    }
     else {
       ctl = document.createElement('input'); ctl.type = f.sensitive ? 'password' : 'text'; ctl.autocomplete = 'off';
       ctl.placeholder = f.sensitive ? (f.configured ? '已设置 ' + (f.preview || '') + '，留空不改' : '未设置') : (f.preview || '留空不改');
