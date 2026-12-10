@@ -77,10 +77,15 @@ jobs:
             sed -i "s|^CONFIG_OTA_URL=.*|CONFIG_OTA_URL=\"${{ inputs.ota_url }}\"|" "fw/$CONF"
           fi
           grep '^CONFIG_OTA_URL' "fw/$CONF"
+          # 版本号由 CMakeLists 里的 set(PROJECT_VER "...") 决定，环境变量不起作用，
+          # 必须直接改那一行，否则 OTA 会比出"固件内版本 < 下发版本"而反复重刷。
+          if [ -n "${{ inputs.project_ver }}" ]; then
+            sed -i "s|^set(PROJECT_VER \".*\")|set(PROJECT_VER \"${{ inputs.project_ver }}\")|" fw/CMakeLists.txt
+            grep '^set(PROJECT_VER' fw/CMakeLists.txt
+          fi
           cd fw
           export SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32s3;$CONF"
           idf.py set-target esp32s3
-          if [ -n "${{ inputs.project_ver }}" ]; then export XIAOZHI_PROJECT_VER="${{ inputs.project_ver }}"; fi
           idf.py build
           idf.py merge-bin
           ls -lh build/merged-binary.bin build/xiaozhi.bin build/generated_assets.bin
