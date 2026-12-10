@@ -1,0 +1,96 @@
+name: 编译固件
+
+# 手动触发：Actions 页面点「Run workflow」，或者在本地跑
+#   gh workflow run 编译固件.yml -f board=waveshare-s3-audio -f ota_url=https://你的域名/xiaozhi/ota/
+# 产物：Actions 运行页底部 Artifacts 下载 merged-binary.bin（整包，烧到 0x0）
+
+on:
+  workflow_dispatch:
+    inputs:
+      board:
+        description: "板型"
+        type: choice
+        default: waveshare-s3-audio
+        options:
+          - waveshare-s3-audio
+          - zhengchen-minicam
+      ota_url:
+        description: "OTA 地址（必须以 /xiaozhi/ota/ 结尾）"
+        type: string
+        default: "https://call.vwxyz.ltd/xiaozhi/ota/"
+      project_ver:
+        description: "固件版本号（留空用上游默认）"
+        type: string
+        default: ""
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      # 补丁基于的上游提交，别改（改了 git apply 会失败）
+      UPSTREAM_SHA: 563a4f0a70d34eea5547977f2a39efa401c2ea35
+      ML307_SHA: 140852402fca59e17e61bfa1b456555f8a501962
+      IDF_VER: v6.0.3
+
+    steps:
+      - name: 取本仓库（补丁与 sdkconfig）
+        uses: actions/checkout@v4
+        with:
+          path: wozaine
+
+      - name: 取上游固件并切到补丁基线
+        run: |
+          set -euo pipefail
+          mkdir fw && cd fw
+          git init -q .
+          git remote add origin https://github.com/78/xiaozhi-esp32.git
+          git fetch -q --depth 1 origin "$UPSTREAM_SHA"
+          git checkout -q FETCH_HEAD
+          git apply "$GITHUB_WORKSPACE/wozaine/firmware/0001-xiaozhi-esp32-companion.patch"
+          echo "上游版本：$(sed -n 's/.*VERSION[^0-9]*\([0-9][0-9.]*\).*/\1/p' CMakeLists.txt | head -1)"
+
+      - name: 放 esp-ml307 组件并打补丁
+        run: |
+          set -euo pipefail
+          git clone -q https://github.com/78/esp-ml307.git fw/components/esp-ml307
+          git -C fw/components/esp-ml307 checkout -q "$ML307_SHA"
+          git -C fw/components/esp-ml307 apply "$GITHUB_WORKSPACE/wozaine/firmware/0002-esp-ml307-timeouts.patch"
+
+      - name: 安装 ESP-IDF ${{ env.IDF_VER }}（只装 esp32s3）
+        run: |
+          set -euo pipefail
+          git clone -q -b "$IDF_VER" --depth 1 --recursive https://github.com/espressif/esp-idf.git "$HOME/esp-idf"
+          cd "$HOME/esp-idf" && ./install.sh esp32s3
+
+      - name: 编译
+        run: |
+          set -euo pipefail
+          . "$HOME/esp-idf/export.sh"
+          case "${{ inputs.board }}" in
+            waveshare-s3-audio) CONF=sdkconfig.defaults.waveshare-s3-audio ;;
+            zhengchen-minicam)  CONF=sdkconfig.defaults.companion ;;
+            *) echo "未知板型 ${{ inputs.board }}"; exit 1 ;;
+          esac
+          cp "wozaine/firmware/$CONF" "fw/$CONF"
+          if [ -n "${{ inputs.ota_url }}" ]; then
+            sed -i "s|^CONFIG_OTA_URL=.*|CONFIG_OTA_URL=\"${{ inputs.ota_url }}\"|" "fw/$CONF"
+          fi
+          grep '^CONFIG_OTA_URL' "fw/$CONF"
+          cd fw
+          export SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32s3;$CONF"
+          idf.py set-target esp32s3
+          if [ -n "${{ inputs.project_ver }}" ]; then export XIAOZHI_PROJECT_VER="${{ inputs.project_ver }}"; fi
+          idf.py build
+          idf.py merge-bin
+          ls -lh build/merged-binary.bin build/xiaozhi.bin build/generated_assets.bin
+
+      - name: 上传整包
+        uses: actions/upload-artifact@v4
+        with:
+          name: 固件-${{ inputs.board }}-${{ github.run_number }}
+          path: |
+            fw/build/merged-binary.bin
+            fw/build/xiaozhi.bin
+            fw/build/generated_assets.bin
+          if-no-files-found: error
