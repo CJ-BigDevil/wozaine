@@ -36,3 +36,10 @@ CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=60
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
+
+# 7) 不用内置唤醒词（"你好小智"）
+#    待命时完全不拾音，唯一入口是 BOOT 键（GPIO0）单击：开始/结束对话、说话时按键打断。
+#    为什么不用 Multinet 自定义唤醒词：它和 AFE 互斥，切过去就用不了设备端 AEC，
+#    而且"设备说话时只有 AFE 唤醒词能被检测"——孩子插话会直接听不见。
+#    宁可关掉唤醒词，把"说话时能被孩子插话打断"交给服务端做。
+CONFIG_WAKE_WORD_DISABLED=y
