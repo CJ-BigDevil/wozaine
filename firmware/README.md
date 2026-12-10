@@ -139,6 +139,23 @@ Windows 上也可以用乐鑫的图形工具 Flash Download Tool，地址填 `0x
 
 直接烧 Release 里的 `merged-binary.bin`，或按本目录默认 `sdkconfig.defaults.companion` 自己编译即可。烧完后在配网页把 OTA 地址改成你的服务器。
 
+### 你用的是微雪 ESP32-S3-AUDIO-Board
+
+上游在补丁基线的同一个提交里就已经带这块板的板级代码（`main/boards/waveshare/esp32-s3-audio-board/`），**不用改编 C++**。本目录已经准备好一份配置：`sdkconfig.defaults.waveshare-s3-audio`，复制到源码根目录后用它编译即可，里面已经写好：
+
+- `CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_AUDIO_BOARD=y`
+- `CONFIG_OTA_URL`（改成你自己的域名）
+- 屏幕型号二选一（`AUDIO_BOARD_LCD_JD9853` 320x172 / `ST7789` 240x320）
+- `CONFIG_USE_DEVICE_AEC=y`（这块板有 ES7210 参考通道，能开）
+
+这块板的实际规格：双麦 ES7210 + ES8311 单喇叭，**输入输出都是 24 kHz**，有 SPI 小屏，按键只有 `BOOT(GPIO0)`。所以服务端 `.env` 里建议配上：
+
+```
+XIAOZHI_TX_SAMPLE_RATES=<设备MAC>=24000
+```
+
+下行直接用 24k，音质更好，设备也少一次重采样。
+
 ### 你用的是上游已支持的别的板
 
 1. 在 `sdkconfig.defaults.companion` 里把 `CONFIG_BOARD_TYPE_ZHENGCHEN_MINICAM=y` 换成目标板子的 `CONFIG_BOARD_TYPE_xxx=y`（在 `main/Kconfig.projbuild` 里找）。

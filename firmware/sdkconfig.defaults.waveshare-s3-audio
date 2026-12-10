@@ -1,0 +1,38 @@
+# 「我在呢」陪聊固件 · 微雪 ESP32-S3-AUDIO-Board 编译配置
+#
+# 这块板上游（78/xiaozhi-esp32，提交 563a4f0）已有板级代码 main/boards/waveshare/esp32-s3-audio-board/，
+# 所以不需要改编 C++，只换板型 + 改 OTA 地址就能编。
+#
+# 用法（在 xiaozhi-esp32 源码根目录，已打好 firmware/0001 补丁、components/esp-ml307 已打 0002 补丁）：
+#   cp /path/to/wozaine/firmware/sdkconfig.defaults.waveshare-s3-audio .
+#   export SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32s3;sdkconfig.defaults.waveshare-s3-audio"
+#   idf.py set-target esp32s3 && idf.py build && idf.py merge-bin
+# 产物：build/merged-binary.bin（整包，烧到 0x0）
+#
+# 微雪这块板的实际情况（见上游 config.h）：
+#   双麦 ES7210 + 喇叭 ES8311，输入/输出都是 24 kHz，有 SPI 小屏，按键只有 BOOT(GPIO0)。
+#   服务端 .env 建议加 XIAOZHI_TX_SAMPLE_RATES=<设备MAC>=24000，让下行直接用 24k，音质更好、设备少一次重采样。
+
+# 1) 设备开机去哪里拿配置
+CONFIG_OTA_URL="https://call.vwxyz.ltd/xiaozhi/ota/"
+
+# 2) 板型：微雪 ESP32-S3-AUDIO-Board
+CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_AUDIO_BOARD=y
+
+# 3) 这块屏有两种，按手上实物选一个（默认 JD9853 320x172；屏幕是 ST7789 240x320 就换成下面第二行）
+CONFIG_AUDIO_BOARD_LCD_JD9853=y
+# CONFIG_AUDIO_BOARD_LCD_ST7789=y
+
+# 4) 设备端回声消除：对讲（双工通话）需要它；这块板有 ES7210 参考通道，能开
+CONFIG_USE_DEVICE_AEC=y
+
+# 5) 不启用摄像头（上游 config.json 会给这块板打开 OV2640/OV5640，"我在呢"从不拍照，
+#    补丁的板级代码也不会创建 Camera；这里显式关掉，省内存）
+# CONFIG_CAMERA_OV2640=n
+# CONFIG_CAMERA_OV5640=n
+
+# 6) 任务看门狗：只盯主循环，卡死 60 秒自动重启（Kconfig 上限 60）
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=60
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
