@@ -3,7 +3,6 @@
 """探测账号在语音接口上的权限边界（不产生费用）。"""
 
 import os
-import sys
 
 import requests
 

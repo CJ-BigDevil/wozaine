@@ -175,6 +175,16 @@ VAD_PREROLL_FRAMES = 20       # 开口前预留 ~640ms，避免吞掉第一个�
 MAX_UTTERANCE_VAD_FRAMES = int(30 * 1000 / 32)
 CONVERSATION_IDLE_SECONDS = int(os.environ.get("XIAOZHI_IDLE_SECONDS", "30"))  # 这么久没人说话就结束对话，设备回待命（90 秒太长，老人会觉得它一直在听）
 
+# AI 说话时能不能被"直接开口"打断（barge-in）。
+# 设备端关闭唤醒词后，说话期间仍会持续上传麦克风音频（全双工 + 设备端 AEC），
+# 所以这里可以只看音频判断用户是否插话，不需要唤醒词、也不需要再按一次按钮。
+# 参数偏保守：起播后先静默一段时间（AEC 收敛 + 首句还没说完），阈值比断句高，持续门槛也更长。
+BARGE_IN_ENABLED = os.environ.get("XIAOZHI_BARGE_IN", "1") not in ("0", "false", "False")
+BARGE_IN_IGNORE_SECONDS = float(os.environ.get("XIAOZHI_BARGE_IN_IGNORE", "1.2"))
+BARGE_IN_THRESHOLD = float(os.environ.get("XIAOZHI_BARGE_IN_THRESHOLD", "0.6"))
+BARGE_IN_ONSET_FRAMES = int(os.environ.get("XIAOZHI_BARGE_IN_ONSET", "14"))  # ~448ms 连续人声才算插话
+BARGE_IN_PREROLL_FRAMES = 16  # 打断瞬间把这 ~512ms 交给断句 VAD，别把第一个字吞了
+
 # 下行音质/流畅度
 OPUS_BITRATE = 48000      # 16k 单声道语音，48kbps 基本透明（libopus 默认会低很多）
 OPUS_BITRATE_24K = 64000  # 24k 下行用
@@ -416,6 +426,12 @@ class DeviceSession:
         self.proactive_story = False
         self.user_turns = 0
 
+        # AI 说话时的插话检测（barge-in）：独立一份 VAD，避免和断句那份互相污染状态
+        self.barge_vad = None
+        self._barge_buf = bytearray()
+        self.barge_preroll = collections.deque(maxlen=BARGE_IN_PREROLL_FRAMES)
+        self._speak_started_at = 0.0
+
         # 互动：对讲（手机端 WebSocket）
         self.intercom_ws = None        # 手机端连接；不为 None 时设备麦克风声音直接转发给手机，不做识别
         self.intercom_talking = False  # 手机端开麦中（设备处于 Speaking，在播手机传来的声音）
@@ -589,6 +605,12 @@ class DeviceSession:
             except Exception:
                 pass
             return
+        if self.state == "ai_speaking" and self.listen_mode == "auto":
+            # AI 正在说话：设备是全双工，麦克风音频还在往上传。
+            # 这里判断孩子有没有直接开口插话（不依赖唤醒词，也不用再按按钮）。
+            if BARGE_IN_ENABLED:
+                await self._barge_in_check(pcm)
+            return
         if self.state != "user_speaking":
             return  # 不在"按钮按着"/"聆听中"的窗口内，这帧音频不属于任何一句话，丢掉
         if self.listen_mode == "auto":
@@ -623,6 +645,50 @@ class DeviceSession:
                     self._finalize_utterance()
                     return
                 self.preroll.append(chunk)
+
+    async def _barge_in_check(self, pcm):
+        """AI 说话期间的插话检测。
+        设备端做了 AEC，这里拿到的麦克风音频里应该已经把喇叭声消掉了；
+        即便如此也给一段忽略窗和更高的持续门槛——宁可晚半秒打断，也别被回声骗到自我打断。"""
+        if time.time() - self._speak_started_at < BARGE_IN_IGNORE_SECONDS:
+            return
+        if self.barge_vad is None:
+            self.barge_vad = vad.StreamVAD(speech_threshold=BARGE_IN_THRESHOLD,
+                                           onset_frames=BARGE_IN_ONSET_FRAMES,
+                                           offset_frames=VAD_OFFSET_FRAMES)
+        self._barge_buf += pcm
+        while len(self._barge_buf) >= vad.FRAME_BYTES:
+            chunk = bytes(self._barge_buf[:vad.FRAME_BYTES])
+            del self._barge_buf[:vad.FRAME_BYTES]
+            self.barge_preroll.append(chunk)
+            changed, speaking = self.barge_vad.process_frame(chunk)
+            if speaking:
+                await self._barge_in()
+                return
+
+    async def _barge_in(self):
+        """孩子直接开口插话：停掉这一轮，立刻回到聆听，把他刚说的话当作下一句的开头。"""
+        sys.stderr.write(f"[barge-in] {self.device_id}: 说话期间检测到用户插话，中断本轮回复\n")
+        self.cancel_event.set()
+        while not self.out_queue.empty():
+            try:
+                self.out_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+        try:
+            await self.send_json({"type": "tts", "state": "stop"})
+        except Exception:
+            pass
+        # 打断瞬间缓存的那几百毫秒交给断句 VAD，别把第一个字吞掉
+        self._reset_vad()
+        for chunk in self.barge_preroll:
+            self.preroll.append(chunk)
+        self.barge_preroll.clear()
+        self._barge_buf = bytearray()
+        if self.barge_vad is not None:
+            self.barge_vad.reset()
+        self.state = "user_speaking"
+        self.last_activity = time.time()
 
     def _reset_vad(self):
         if self.vad is None:
@@ -706,7 +772,16 @@ class DeviceSession:
         self.loop.call_soon_threadsafe(self.out_queue.put_nowait, obj)
 
     def _set_state(self, state):
-        self.loop.call_soon_threadsafe(setattr, self, "state", state)
+        def _do():
+            self.state = state
+            if state == "ai_speaking":
+                # 起播时刻：插话检测的忽略窗从这一刻开始算
+                self._speak_started_at = time.time()
+                self.barge_preroll.clear()
+                self._barge_buf = bytearray()
+                if self.barge_vad is not None:
+                    self.barge_vad.reset()
+        self.loop.call_soon_threadsafe(_do)
 
     def _rearm_after_turn(self):
         """一轮结束后回到哪个状态（在 worker 线程里调）：
